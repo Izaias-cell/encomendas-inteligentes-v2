@@ -2384,6 +2384,90 @@ const PORT = Number(process.env.PORT) || 3000;
     return allRows;
   };
 
+  const RESIDENT_SPREADSHEET_FIELDS = [
+    'email',
+    'veiculo_1',
+    'placa_1',
+    'tag_1',
+    'veiculo_2',
+    'placa_2',
+    'tag_2',
+    'autorizados_retirada',
+    'responsavel_unidade',
+  ] as const;
+
+  const stripResidentSpreadsheetFields = (rows: any[], opSession: any) => {
+    if (opSession?.isGlobalAdmin || opSession?.isSindico) return rows;
+    return rows.map((row) => {
+      if (!row || typeof row !== 'object') return row;
+      const clone = { ...row };
+      for (const field of RESIDENT_SPREADSHEET_FIELDS) delete clone[field];
+      return clone;
+    });
+  };
+
+  const isMissingResidentSpreadsheetSchemaError = (err: any): boolean => {
+    if (!err) return false;
+    const code = String(err.code || '').toUpperCase();
+    const message = String(err.message || err.details || err.hint || '').toLowerCase();
+    return (
+      code === '42703' ||
+      code === 'PGRST204' ||
+      RESIDENT_SPREADSHEET_FIELDS.some((field) => message.includes(field)) ||
+      message.includes('schema cache')
+    );
+  };
+
+  const residentSpreadsheetSchemaReady = async (): Promise<boolean> => {
+    const { error } = await supabaseAdmin
+      .from('moradores')
+      .select(RESIDENT_SPREADSHEET_FIELDS.join(', '))
+      .limit(1);
+    if (!error) return true;
+    if (isMissingResidentSpreadsheetSchemaError(error)) return false;
+    throw error;
+  };
+
+  const requireResidentSpreadsheetAccess = async (req: express.Request, requestedCondoId: any) => {
+    const opSession = await validateOperationalSession(req);
+    if ("error" in opSession) return opSession;
+    if (!opSession.isGlobalAdmin && !opSession.isSindico) {
+      return {
+        error: "Acesso restrito ao administrador e ao síndico.",
+        status: 403 as const,
+      };
+    }
+    const resolved = resolveTargetCondoId(opSession, requestedCondoId);
+    if ("error" in resolved) return resolved;
+    return { opSession, condominiumId: resolved.condominiumId };
+  };
+
+  const sanitizeResidentSpreadsheetPayload = (body: any) => {
+    const payload: Record<string, any> = {};
+    const textFields = [
+      'nome', 'unidade', 'unit_type', 'block', 'bloco', 'street', 'lote',
+      'telefone', 'observacoes', 'email', 'veiculo_1', 'placa_1',
+      'veiculo_2', 'placa_2', 'autorizados_retirada',
+    ];
+    for (const field of textFields) {
+      if (body?.[field] !== undefined) {
+        payload[field] = typeof body[field] === 'string' ? body[field].trim().slice(0, 1000) : '';
+      }
+    }
+    if (payload.placa_1) payload.placa_1 = payload.placa_1.toUpperCase();
+    if (payload.placa_2) payload.placa_2 = payload.placa_2.toUpperCase();
+    for (const field of ['tag_1', 'tag_2']) {
+      if (body?.[field] !== undefined) {
+        payload[field] = typeof body[field] === 'boolean' ? body[field] : null;
+      }
+    }
+    if (body?.responsavel_unidade !== undefined) {
+      payload.responsavel_unidade = body.responsavel_unidade === true;
+    }
+    if (body?.ativo !== undefined) payload.ativo = body.ativo !== false;
+    return payload;
+  };
+
   app.get("/api/operational/context", async (req, res) => {
     const opSession = await validateOperationalSession(req);
     if ("error" in opSession) {
@@ -2427,7 +2511,7 @@ const PORT = Number(process.env.PORT) || 3000;
         condominium: condoRes.data || null,
         settings: safeSettings,
         porters: portersRes.data || [],
-        moradores: allMoradores,
+        moradores: stripResidentSpreadsheetFields(allMoradores, opSession),
       });
     } catch (err: any) {
       console.error("[GET /api/operational/context] Erro:", err);
@@ -3185,6 +3269,149 @@ const PORT = Number(process.env.PORT) || 3000;
     }
   });
 
+  app.get("/api/planilha-moradores", async (req, res) => {
+    const access = await requireResidentSpreadsheetAccess(req, req.query.condominiumId);
+    if ("error" in access) {
+      return res.status(access.status).json({ error: access.error, ...("code" in access && access.code ? { code: access.code } : {}) });
+    }
+    try {
+      const [schemaReady, moradores] = await Promise.all([
+        residentSpreadsheetSchemaReady(),
+        fetchAllMoradoresForCondo(access.condominiumId, {
+          includeInactive: true,
+          select: '*',
+          orderCol: 'id',
+        }),
+      ]);
+      return res.json({ moradores, schemaReady, migrationPending: !schemaReady });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Erro ao carregar a planilha de moradores." });
+    }
+  });
+
+  app.post("/api/planilha-moradores", async (req, res) => {
+    const access = await requireResidentSpreadsheetAccess(
+      req,
+      req.body?.condominium_id || req.body?.condominiumId,
+    );
+    if ("error" in access) {
+      return res.status(access.status).json({ error: access.error, ...("code" in access && access.code ? { code: access.code } : {}) });
+    }
+    try {
+      const payload = sanitizeResidentSpreadsheetPayload(req.body || {});
+      if (!payload.nome) {
+        return res.status(400).json({ error: "Nome do morador é obrigatório." });
+      }
+      if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+        return res.status(400).json({ error: "E-mail inválido." });
+      }
+      const hasSpreadsheetFields = RESIDENT_SPREADSHEET_FIELDS.some((field) =>
+        Object.prototype.hasOwnProperty.call(req.body || {}, field),
+      );
+      const schemaReady = await residentSpreadsheetSchemaReady();
+      if (hasSpreadsheetFields && !schemaReady) {
+        return res.status(409).json({
+          error: "Migração da planilha de moradores pendente. Aplique supabase_migration_planilha_moradores.sql antes de salvar e-mail, veículos, placas, TAG, autorizados ou responsável.",
+          code: "RESIDENT_SPREADSHEET_MIGRATION_PENDING",
+          schemaReady: false,
+        });
+      }
+      const { data: created, error } = await supabaseAdmin
+        .from('moradores')
+        .insert([{ ...payload, condominium_id: access.condominiumId, ativo: payload.ativo !== false }])
+        .select('*')
+        .single();
+      if (error) {
+        if (hasSpreadsheetFields && isMissingResidentSpreadsheetSchemaError(error)) {
+          return res.status(409).json({
+            error: "Migração da planilha de moradores pendente. Nenhum dado foi salvo.",
+            code: "RESIDENT_SPREADSHEET_MIGRATION_PENDING",
+            schemaReady: false,
+          });
+        }
+        throw error;
+      }
+      return res.json({ success: true, morador: created, schemaReady });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Erro ao cadastrar morador." });
+    }
+  });
+
+  app.patch("/api/planilha-moradores/:id", async (req, res) => {
+    const access = await requireResidentSpreadsheetAccess(
+      req,
+      req.body?.condominium_id || req.body?.condominiumId,
+    );
+    if ("error" in access) {
+      return res.status(access.status).json({ error: access.error, ...("code" in access && access.code ? { code: access.code } : {}) });
+    }
+    try {
+      const { data: existing, error: fetchErr } = await supabaseAdmin
+        .from('moradores')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!existing) return res.status(404).json({ error: "Morador não encontrado." });
+      if (existing.condominium_id !== access.condominiumId) {
+        return res.status(403).json({ error: "Acesso negado: morador pertence a outro condomínio." });
+      }
+
+      const patch = sanitizeResidentSpreadsheetPayload(req.body || {});
+      if (patch.nome !== undefined && !patch.nome) {
+        return res.status(400).json({ error: "Nome do morador é obrigatório." });
+      }
+      if (patch.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch.email)) {
+        return res.status(400).json({ error: "E-mail inválido." });
+      }
+      if (Object.keys(patch).length === 0) {
+        return res.status(400).json({ error: "Nenhum campo válido informado." });
+      }
+      const hasSpreadsheetFields = RESIDENT_SPREADSHEET_FIELDS.some((field) =>
+        Object.prototype.hasOwnProperty.call(req.body || {}, field),
+      );
+      const schemaReady = await residentSpreadsheetSchemaReady();
+      if (hasSpreadsheetFields && !schemaReady) {
+        return res.status(409).json({
+          error: "Migração da planilha de moradores pendente. Aplique supabase_migration_planilha_moradores.sql antes de salvar e-mail, veículos, placas, TAG, autorizados ou responsável. Nenhum dado foi alterado.",
+          code: "RESIDENT_SPREADSHEET_MIGRATION_PENDING",
+          schemaReady: false,
+        });
+      }
+      const { data: updated, error: updateErr } = await supabaseAdmin
+        .from('moradores')
+        .update(patch)
+        .eq('id', req.params.id)
+        .eq('condominium_id', access.condominiumId)
+        .select('*')
+        .single();
+      if (updateErr) {
+        if (hasSpreadsheetFields && isMissingResidentSpreadsheetSchemaError(updateErr)) {
+          return res.status(409).json({
+            error: "Migração da planilha de moradores pendente. Nenhum dado foi alterado.",
+            code: "RESIDENT_SPREADSHEET_MIGRATION_PENDING",
+            schemaReady: false,
+          });
+        }
+        throw updateErr;
+      }
+      if (typeof patch.ativo === 'boolean') {
+        try {
+          await supabaseAdmin
+            .from('profiles')
+            .update({ active: patch.ativo })
+            .eq('id', req.params.id)
+            .eq('condominium_id', access.condominiumId);
+        } catch {
+          // Moradores normalmente não têm profile vinculado.
+        }
+      }
+      return res.json({ success: true, morador: updated, schemaReady });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Erro ao atualizar morador." });
+    }
+  });
+
   app.get("/api/operational/moradores", async (req, res) => {
     const opSession = await validateOperationalSession(req);
     if ("error" in opSession) {
@@ -3204,7 +3431,7 @@ const PORT = Number(process.env.PORT) || 3000;
       allMoradores.sort((a: any, b: any) =>
         String(a?.nome || '').localeCompare(String(b?.nome || ''), 'pt-BR', { sensitivity: 'base' })
       );
-      return res.json({ moradores: allMoradores });
+      return res.json({ moradores: stripResidentSpreadsheetFields(allMoradores, opSession) });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || "Erro ao listar moradores." });
     }
@@ -3260,7 +3487,7 @@ const PORT = Number(process.env.PORT) || 3000;
         .single();
 
       if (error) throw error;
-      return res.json({ success: true, morador: created });
+      return res.json({ success: true, morador: stripResidentSpreadsheetFields([created], opSession)[0] });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || "Erro ao cadastrar morador." });
     }
@@ -3330,7 +3557,7 @@ const PORT = Number(process.env.PORT) || 3000;
         }
       }
 
-      return res.json({ success: true, morador: updated });
+      return res.json({ success: true, morador: stripResidentSpreadsheetFields([updated], opSession)[0] });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || "Erro ao atualizar morador." });
     }

@@ -56,7 +56,17 @@ export interface Morador {
   ativo: boolean;
   is_teste?: boolean;
   observacoes?: string;
+  email?: string;
+  veiculo_1?: string;
+  placa_1?: string;
+  tag_1?: boolean | null;
+  veiculo_2?: string;
+  placa_2?: string;
+  tag_2?: boolean | null;
+  autorizados_retirada?: string;
+  responsavel_unidade?: boolean;
   created_at: string;
+  updated_at?: string;
   condominium_id?: string;
 }
 

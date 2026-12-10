@@ -34,6 +34,7 @@ import { registrarAuditoria } from '../services/auditService';
 import { getCurrentPorter } from '../lib/porterUtils';
 
 import ProfileList from '../pages/ProfileList';
+import ResidentSpreadsheet from '../pages/ResidentSpreadsheet';
 import ProfileNew from '../pages/ProfileNew';
 import PackageNew from '../pages/PackageNew';
 import CondominiumNew from '../pages/CondominiumNew';
@@ -2793,6 +2794,7 @@ export default function SyndicPanel({ user, onLogout, onUpdateUser }: { user: Pr
     { id: 'encomendas', label: `Encomendas (${packageCounts.all})`, icon: Package },
     { id: 'historico', label: 'Histórico', icon: History },
     { id: 'moradores', label: `MORADORES (${activeResidentsCount})`, icon: Users },
+    { id: 'planilha_moradores', label: 'Planilha de Moradores', icon: FileSpreadsheet },
     { id: 'moradores_desativados', label: 'Moradores Desativados', icon: XCircle },
     ...(normalizeRole(user.role) === 'admin' ? [
       { id: 'usuarios', label: 'Usuários', icon: Shield },
@@ -2812,6 +2814,8 @@ export default function SyndicPanel({ user, onLogout, onUpdateUser }: { user: Pr
         return <HistoryTab user={user} condoName={condoName} />;
       case 'moradores':
         return <ResidentsList user={user} residents={residents} onUpdate={fetchInitialData} />;
+      case 'planilha_moradores':
+        return <ResidentSpreadsheet user={user} embedded />;
       case 'moradores_desativados':
         return <InactiveResidentsList residents={residents} />;
       case 'usuarios':
@@ -2905,7 +2909,7 @@ export default function SyndicPanel({ user, onLogout, onUpdateUser }: { user: Pr
           <Button variant="ghost" size="sm" onClick={onLogout}><LogOut className="w-5 h-5 text-red-500" /></Button>
         </header>
 
-        <div className="max-w-6xl mx-auto animate-in fade-in slide-in-from-bottom-2 duration-500">
+        <div className={`${activeTab === 'planilha_moradores' ? 'max-w-[1600px]' : 'max-w-6xl'} mx-auto animate-in fade-in slide-in-from-bottom-2 duration-500`}>
           {renderContent()}
         </div>
       </main>

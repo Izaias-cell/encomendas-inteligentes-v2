@@ -23,6 +23,7 @@ import CondominiumList from './pages/CondominiumList';
 import CondominiumNew from './pages/CondominiumNew';
 import SelectCondominium from './pages/SelectCondominium';
 import ProfileList from './pages/ProfileList';
+import ResidentSpreadsheet from './pages/ResidentSpreadsheet';
 import ProfileNew from './pages/ProfileNew';
 import UserManagement from './pages/UserManagement';
 import PackageList from './pages/PackageList';
@@ -2623,6 +2624,18 @@ const AppLayout = ({ user, loading, setUser, handleLogout }: any) => {
                   >
                     Moradores
                   </button>
+                  {(role === 'admin' || role === 'sindico') && (
+                    <button
+                      onClick={() => navigate('/planilha-moradores')}
+                      className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                        location.pathname === '/planilha-moradores'
+                          ? 'bg-emerald-50 text-emerald-600'
+                          : 'text-zinc-500 hover:bg-zinc-50'
+                      }`}
+                    >
+                      Planilha
+                    </button>
+                  )}
                   {role === 'admin' && (
                     <>
                       <button 
@@ -2692,6 +2705,14 @@ const AppLayout = ({ user, loading, setUser, handleLogout }: any) => {
           } />
           <Route path="/condominiums" element={<CondominiumList user={user} onUpdateUser={setUser} />} />
           <Route path="/condominiums/new" element={<CondominiumNew user={user} onUpdateUser={setUser} />} />
+          <Route path="/planilha-moradores" element={
+            (() => {
+              const role = normalizeRole(user.role);
+              return role === 'admin' || role === 'sindico'
+                ? <ResidentSpreadsheet user={user} />
+                : <Navigate to={role === 'porteiro' ? '/portaria' : '/dashboard'} />;
+            })()
+          } />
           <Route path="/profiles" element={<ProfileList user={user} />} />
           <Route path="/profiles/new" element={<ProfileNew user={user} />} />
           <Route path="/users" element={<UserManagement user={user} />} />
@@ -2768,6 +2789,17 @@ const AppLayout = ({ user, loading, setUser, handleLogout }: any) => {
                 <Users className="w-6 h-6" />
                 <span className="text-[10px] font-bold uppercase tracking-wider">Moradores</span>
               </button>
+              {(role === 'admin' || role === 'sindico') && (
+                <button
+                  onClick={() => navigate('/planilha-moradores')}
+                  className={`flex flex-col items-center gap-1 ${
+                    location.pathname === '/planilha-moradores' ? 'text-emerald-600' : 'text-zinc-400'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-6 h-6" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider">Planilha</span>
+                </button>
+              )}
               {role === 'admin' && (
                 <button 
                   onClick={() => navigate('/users')}

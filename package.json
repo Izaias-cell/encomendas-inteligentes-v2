@@ -11,7 +11,7 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/condominiums.test.ts && tsx src/tests/persistence-integrity.test.ts && tsx src/tests/plantao.test.ts && tsx src/tests/whatsapp-confirmation.test.ts && tsx src/tests/query_profiles.test.ts && tsx src/tests/resident-importer.test.ts && tsx src/tests/portaria-auth-security.test.ts && tsx src/tests/production-hardening.test.ts && tsx src/tests/regression-fixes.test.ts",
+    "test": "tsx src/tests/condominiums.test.ts && tsx src/tests/persistence-integrity.test.ts && tsx src/tests/plantao.test.ts && tsx src/tests/whatsapp-confirmation.test.ts && tsx src/tests/query_profiles.test.ts && tsx src/tests/resident-importer.test.ts && tsx src/tests/portaria-auth-security.test.ts && tsx src/tests/production-hardening.test.ts && tsx src/tests/regression-fixes.test.ts && tsx src/tests/resident-spreadsheet.test.ts",
     "test:condos": "tsx src/tests/condominiums.test.ts",
     "test:persistence": "tsx src/tests/persistence-integrity.test.ts",
     "test:plantao": "tsx src/tests/plantao.test.ts",
@@ -19,7 +19,8 @@
     "test:profiles": "tsx src/tests/query_profiles.test.ts",
     "test:residents": "tsx src/tests/resident-importer.test.ts",
     "test:portaria-auth": "tsx src/tests/portaria-auth-security.test.ts",
-    "test:hardening": "tsx src/tests/production-hardening.test.ts"
+    "test:hardening": "tsx src/tests/production-hardening.test.ts",
+    "test:resident-spreadsheet": "tsx src/tests/resident-spreadsheet.test.ts"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
